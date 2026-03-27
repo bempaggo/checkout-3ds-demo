@@ -73,7 +73,7 @@ flowchart LR
 
 - **Node.js 20+**
 - Conta/credenciais na Zoov Payment: **token Bearer** de API e **seller ID** válidos
-- Ambiente **sandbox** (recomendado para testes): base URL conforme [documentação — Ambientes](https://developers.deltapag.io/) (ex.: `https://api-sandbox.deltapag.io`)
+- Ambiente **sandbox** (recomendado para testes): base URL conforme [documentação — Ambientes](https://developers.deltapag.io/#ambientes) (ex.: `https://api-sandbox.deltapag.io`)
 
 ---
 

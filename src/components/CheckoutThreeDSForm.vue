@@ -497,7 +497,7 @@ function buildPayload(): Record<string, unknown> {
     installments: defaultCheckoutConfig.installments,
     orderReference: form.orderReference,
     notificationUrl: defaultCheckoutConfig.notificationUrl,
-    mode: "CREDIT",
+    mode: "DEBIT",
     threeDSecure: {
       device: buildThreeDSDevice(),
       onFailure: defaultCheckoutConfig.onFailure,

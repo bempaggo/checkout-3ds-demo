@@ -1,122 +1,176 @@
-# Demo Checkout 3DS (Vue + Bempaggo)
+# Demo Checkout 3DS
 
-Projeto demo para integradores realizarem checkout de cartao de credito com 3DS usando o endpoint:
+Aplicação de demonstração em **Vue 3** + **TypeScript** para integrar **checkout com cartão e autenticação 3D Secure 2.0** contra a API **Zoov Payment** (documentação oficial: [Autorização 3DS](https://developers.deltapag.io/#3ds-authorize)). No código e no proxy o backend da adquirente é referenciado como **Bempaggo**; o contrato REST segue a API documentada em **developers.deltapag.io**.
 
-- `POST /api/v2/sellers/{sellerId}/orders/credit-card/three-d-secure/authorize`
+O objetivo do repositório é mostrar o fluxo ponta a ponta **sem expor o token Bearer no navegador**: o frontend fala apenas com um **proxy Express** local, que repassa as chamadas autenticadas para a API Zoov.
 
-O projeto foi estruturado para manter o frontend limpo e sem exposicao de token de API no navegador.
+---
+
+## Índice
+
+- [Visão geral](#visão-geral)
+- [Arquitetura](#arquitetura)
+- [Pré-requisitos](#pré-requisitos)
+- [Como rodar localmente](#como-rodar-localmente)
+- [Variáveis de ambiente](#variáveis-de-ambiente)
+- [Endpoints](#endpoints)
+- [Fluxo 3DS (resumo)](#fluxo-3ds-resumo)
+
+---
+
+## Visão geral
+
+A **Zoov Payment** expõe, entre outros, o endpoint de autorização com 3DS:
+
+`POST /api/v2/sellers/{sellerId}/orders/credit-card/three-d-secure/authorize`
+
+Documentação completa (request, campos `threeDSecure`, sandbox, cartões de teste): **[Zoov Payment API — 3D Secure](https://developers.deltapag.io/#3ds-authorize)**.
+
+Este demo:
+
+1. Monta o payload (cliente, cartão, device/browser, billing) no **frontend**.
+2. Envia para **`POST /api/demo/checkout/authorize-3ds`** no proxy.
+3. O proxy chama a URL acima na API Zoov com **Bearer token** e devolve corpo + headers relevantes (`Location`, challenge).
+4. Em cenário **challenge**, a UI pode abrir o ACS em iframe: o **recomendado** é usar a URL do header HTTP **`Link` com `rel="challenge"`** (o proxy repassa isso como `challengeLink` na resposta). O demo também permite o modo alternativo com POST do `creq` no iframe, para comparação.
+5. Opcionalmente consulta a cobrança via **`GET`** na URL do header `Location` (polling) para exibir status.
+
+---
 
 ## Arquitetura
 
-- `src/components`: UI do checkout.
-- `src/usecases/checkoutThreeDSFacade.ts`: orquestracao do fluxo.
-- `src/services/api`: cliente do proxy.
-- `server/routes`: endpoints do proxy.
-- `server/services/bempaggoCheckoutService.ts`: chamadas para API Bempaggo.
-- `server/config/environmentStrategy.ts`: Strategy de ambiente.
-- `server/http/httpClientFactory.ts`: Factory para cliente HTTP com timeout.
-
-## Fluxo 3DS
-
-1. Frontend envia payload para `POST /api/demo/checkout/authorize-3ds`.
-2. Proxy chama `authorizeWithThreeDSecure` na API Bempaggo.
-3. Se houver challenge (`acsUrl`, `creq`), o demo envia o `creq` por **POST** para o ACS em **iframe** (fluxo embedded, sem Songbird/Cardinal).
-4. Opcional: `GET /api/demo/checkout/charges/by-location` via proxy para exibir status da cobrança após o authorize.
-
-## Alternativas ao polling (como saber que o desafio terminou, sem GET repetido)
-
-O demo usa **polling** na cobrança (`GET` na `Location`) porque o iframe do ACS é **cross-origin**: o navegador não expõe URL nem DOM do iframe para a página pai. Para produção, estas são opções comuns (sozinhas ou combinadas):
-
-### 1. URL de retorno na mesma origem da sua loja
-
-Se o fluxo 3DS permitir configurar **`termUrl` / `successUrl` / `failureUrl`** (ou equivalente) para uma **rota do seu domínio** (ex.: `https://minhaloja.com/checkout/3ds-return`), o iframe pode **redirecionar** para essa página após o desafio.
-
-- **Mesma origem** que o checkout: a página pai pode, em alguns casos, ler a URL do iframe ou receber dados via **fragmento/query** (depende do protocolo do ACS).
-- **Página dedicada** no iframe: essa página faz `postMessage` para `window.parent` com o resultado (ex.: `cres`, status) e você **fecha o modal** e chama **uma única vez** o backend (`validate` ou consulta de cobrança).
-
-Sem polling no navegador para “adivinhar” o estado; o evento é explícito quando o retorno carrega.
-
-### 2. `postMessage` a partir do iframe
-
-Se a página de retorno (ou o próprio ACS, em integrações que suportam) enviar **`window.parent.postMessage(...)`**, o checkout escuta `message` e reage **uma vez** (validar, atualizar UI, fechar modal).
-
-Exige que o conteúdo do iframe coopere (documentação do adquirente / ACS).
-
-### 3. Uma chamada única ao `validate` (quando a API devolve `validateUrl` + `cres`)
-
-Em fluxos **não** iframe-only, após o challenge o browser obtém o **`cres`** (ou JWT) e o cliente envia **um** `POST` para o `validateUrl` (no demo, via `POST /api/demo/checkout/validate-3ds`). Isso **não é polling**; é um evento disparado quando o SDK ou o retorno entrega o token.
-
-No fluxo **somente iframe** com `creq` para o ACS, o `cres` pode chegar no **HTML da página de retorno** dentro do iframe; aí você precisa extrair e enviar ao validate (ou usar `postMessage` da página de retorno para a pai).
-
-### 4. Webhook no servidor + atualização em tempo real para o cliente
-
-O **adquirente** ou a **Bempaggo** notifica o seu **backend** (webhook) quando a transação muda. O browser **não** fica em polling na API de cobrança: você usa **WebSocket**, **SSE** ou **long-polling** só a partir do **seu** servidor, ou o usuário atualiza a página.
-
-O “polling” some do cliente; a complexidade vai para o **servidor** e o canal de push.
-
-### 5. Redirecionamento full-page (sem modal)
-
-Em vez de iframe embutido, o fluxo redireciona o **browser inteiro** para o ACS e retorna para a sua URL. O **callback** na sua rota é o evento único (sem iframe cross-origin). Perde-se o “embedded” do modal.
-
-### Resumo
-
-| Abordagem | Evita polling no cliente? | Observação |
-|-----------|---------------------------|------------|
-| Retorno same-origin + `postMessage` | Sim | Depende de URLs e contrato do ACS. |
-| `validate` uma vez com `cres` | Sim | Precisa obter `cres` (retorno ou mensagem). |
-| Webhook + WS/SSE | Sim | Infra no backend. |
-| Full redirect | Sim | UX diferente do iframe embutido. |
-| Polling GET cobrança | Não (é o que o demo faz) | Simples, mas repetitivo. |
-
-## Pre-requisitos
-
-- Node.js 20+
-- Token Bearer de API Bempaggo
-- `sellerId` valido
-
-## Configuracao de ambiente
-
-### Frontend
-
-1. Copie um arquivo de exemplo:
-   - HML: `cp .env.hml.example .env`
-   - PRD: `cp .env.prd.example .env`
-2. Ajuste as variaveis se necessario:
-   - `VITE_APP_PROXY_BASE_PATH=/api/demo/checkout`
-   - O payload do authorize envia sempre `mode: "CREDIT"`.
-
-### Proxy (backend local)
-
-1. Copie um arquivo de exemplo:
-   - HML: `cp .env.proxy.hml.example .env.proxy`
-   - PRD: `cp .env.proxy.prd.example .env.proxy`
-2. Preencha:
-   - `BEMPAGGO_BASE_URL`
-   - `BEMPAGGO_BEARER_TOKEN`
-   - `BEMPAGGO_SELLER_ID`
-
-## Execucao local
-
-```bash
-npm install
-npm run dev
+```mermaid
+flowchart LR
+  subgraph browser [Navegador]
+    UI[Vue - CheckoutThreeDSForm]
+  end
+  subgraph vite [Vite dev :5173]
+    UI -->|"/api/demo/*"| PXY[Vite proxy]
+  end
+  PXY -->|HTTP| SRV[Express :8787]
+  subgraph server [Proxy Node]
+    SRV --> R[routes/checkoutRoutes]
+    R --> SVC[BempaggoCheckoutService]
+  end
+  SVC -->|Bearer + JSON| API[Zoov API deltapag.io]
 ```
 
-O comando sobe:
+| Camada | Responsabilidade |
+|--------|------------------|
+| **`src/components`** | UI do checkout, modais de challenge 3DS. |
+| **`src/usecases/checkoutThreeDSFacade.ts`** | Orquestração do fluxo (authorize, validate, polling da cobrança). |
+| **`src/services/api`** | Cliente HTTP para o proxy (`checkoutProxyClient`). |
+| **`src/config/environmentStrategy.ts`** | Base path do proxy (padrão `/api/demo/checkout`; só precisa de `.env` se for sobrescrever). |
+| **`server/index.ts`** | App Express, CORS, JSON, montagem das rotas. |
+| **`server/routes/checkoutRoutes.ts`** | Rotas `/authorize-3ds`, `/validate-3ds`, `/charges/by-location`. |
+| **`server/services/bempaggoCheckoutService.ts`** | Chamadas à API Zoov (authorize 3DS, validate, GET cobrança). |
+| **`server/config/environmentStrategy.ts`** | Validação de env do servidor com **Zod**. |
+| **`server/http/httpClientFactory.ts`** | Cliente HTTP com timeout configurável. |
+| **`vite.config.ts`** | Proxy de desenvolvimento: `/api/demo` → `http://localhost:8787`. |
 
-- frontend Vite em `http://localhost:5173`
-- proxy em `http://localhost:8787`
+---
 
-## Endpoints do proxy
+## Pré-requisitos
 
-- `POST /api/demo/checkout/authorize-3ds`
-- `POST /api/demo/checkout/validate-3ds`
-- `GET /api/demo/checkout/charges/by-location?location=...`
-- `GET /health`
+- **Node.js 20+**
+- Conta/credenciais na Zoov Payment: **token Bearer** de API e **seller ID** válidos
+- Ambiente **sandbox** (recomendado para testes): base URL conforme [documentação — Ambientes](https://developers.deltapag.io/) (ex.: `https://api-sandbox.deltapag.io`)
 
-## Observacoes para integradores
+---
 
-- Nunca coloque `BEMPAGGO_BEARER_TOKEN` no frontend.
-- Em caso de retorno sem challenge, a autorizacao pode seguir sem etapa CCA.
-- A UI exibe um resumo da cobranca (status, transacao, returnCode/returnMessage) quando o GET na Location retorna dados.
-# checkout-3ds-demo
+## Como rodar localmente
+
+1. **Instalar dependências**
+
+   ```bash
+   npm install
+   ```
+
+2. **Configurar variáveis** (veja a seção [Variáveis de ambiente](#variáveis-de-ambiente)).
+
+3. **Subir frontend + proxy** (um único comando):
+
+   ```bash
+   npm run dev
+   ```
+
+   Isso inicia:
+
+   - **Frontend (Vite):** [http://localhost:5173](http://localhost:5173)
+   - **Proxy (Express):** [http://localhost:8787](http://localhost:8787)
+
+4. **Abrir no navegador:** acesse **http://localhost:5173** — o app usa o proxy do Vite para encaminhar `/api/demo` ao servidor na porta **8787**, evitando CORS e mantendo o token só no backend.
+
+**Comandos úteis:**
+
+| Script | Descrição |
+|--------|-----------|
+| `npm run dev` | Proxy + Vite em paralelo (`concurrently`). |
+| `npm run dev:web` | Somente Vite. |
+| `npm run dev:server` | Somente proxy (`tsx watch server/index.ts`). |
+
+---
+
+## Variáveis de ambiente
+
+A única configuração necessária é o arquivo **`./.env.proxy`** na raiz (carregado por `server/index.ts` via `dotenv`).
+
+| Variável | Obrigatória | Padrão | Descrição |
+|----------|-------------|--------|-----------|
+| `PORT` | Não | `8787` | Porta do Express. |
+| `BEMPAGGO_BASE_URL` | **Sim** | — | URL base da API (ex.: `https://api-sandbox.deltapag.io`, sem barra final desnecessária). |
+| `BEMPAGGO_BEARER_TOKEN` | **Sim** | — | Token Bearer gerado no painel Zoov (nunca commitar). |
+| `BEMPAGGO_SELLER_ID` | **Sim** | — | ID do seller na API. |
+| `BEMPAGGO_TIMEOUT_MS` | Não | `25000` | Timeout das requisições HTTP do proxy para a API. |
+
+Exemplo:
+
+```env
+PORT=8787
+BEMPAGGO_BASE_URL=https://api-sandbox.deltapag.io
+BEMPAGGO_BEARER_TOKEN=seu_token_aqui
+BEMPAGGO_SELLER_ID=12345
+BEMPAGGO_TIMEOUT_MS=25000
+```
+
+> **Importante:** não versionar tokens. Garanta que arquivos com segredos estejam no `.gitignore` ou use segredos apenas em ambiente local/CI.
+
+---
+
+## Endpoints
+
+### Proxy local (desenvolvimento)
+
+Base URL no browser: prefixo relativo ao site (ex.: `http://localhost:5173`) + caminhos abaixo — o Vite encaminha `/api/demo` para o Express.
+
+| Método | Caminho | Descrição |
+|--------|---------|-----------|
+| `GET` | `/health` | Health check do proxy (`http://localhost:8787/health` se acessar o servidor direto). |
+| `POST` | `/api/demo/checkout/authorize-3ds` | Corpo = payload da API Zoov; resposta inclui corpo JSON + `location` + **`challengeLink`** (URL do **`Link rel="challenge"`** — **modo de challenge recomendado**). |
+| `POST` | `/api/demo/checkout/validate-3ds` | Body JSON: `{ "validateUrl", "cres" }` — repassa POST para validação 3DS. |
+| `GET` | `/api/demo/checkout/charges/by-location?location=...` | `location` = URL completa do header `Location` retornado no authorize (consulta cobrança). |
+
+### API Zoov (upstream)
+
+Chamadas feitas pelo **`BempaggoCheckoutService`**:
+
+| Operação | Método | URL (padrão) |
+|----------|--------|----------------|
+| Autorizar com 3DS | `POST` | `{BEMPAGGO_BASE_URL}/api/v2/sellers/{sellerId}/orders/credit-card/three-d-secure/authorize` |
+| Validar 3DS | `POST` | URL absoluta em `validateUrl` (retornada no fluxo 3DS), body `{ "cres": "..." }` |
+| Consultar cobrança | `GET` | URL do header `Location` (path relativo ou absoluto, conforme retorno da API) |
+
+Referência de contrato e campos: **[documentação Zoov — Autorização 3DS](https://developers.deltapag.io/#3ds-authorize)**.
+
+---
+
+## Fluxo 3DS (resumo)
+
+1. O formulário monta e envia o payload de autorização 3DS (cliente, cartão, `threeDSecure`, etc.) conforme a [documentação Zoov](https://developers.deltapag.io/#3ds-authorize).
+2. Se a resposta indicar challenge (`acsUrl`, `creq`, etc.), o demo oferece dois modos no iframe: **recomenda-se abrir o desafio pela URL do `Link rel="challenge"`** (campo `challengeLink` na resposta do proxy). O POST do `creq` no iframe permanece como alternativa de teste.
+3. Para acompanhar o status sem depender só do iframe (cross-origin), o demo pode fazer **polling** com `GET` na `Location` da cobrança.
+
+---
+
+## Licença e suporte
+
+Este projeto é um **demo** para integradores. Dúvidas sobre a API, campos obrigatórios e ambientes: **[Zoov Payment — Documentação da API](https://developers.deltapag.io/)**.

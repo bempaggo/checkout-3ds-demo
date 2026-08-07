@@ -1,3 +1,5 @@
+`br.com.zoov.digital.cartoes.zoov-checkout-3ds-demo`
+
 # Demo Checkout 3DS
 
 Aplicação de demonstração em **Vue 3** + **TypeScript** para integrar **checkout com cartão e autenticação 3D Secure 2.0** contra a API **Zoov Payment** (documentação oficial: [Autorização 3DS](https://developers.deltapag.io/#3ds-authorize)). No código e no proxy o backend da adquirente é referenciado como **Bempaggo**; o contrato REST segue a API documentada em **developers.deltapag.io**.
